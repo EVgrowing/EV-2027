@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>EV Gala · Host panel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <form class="card" id="login">
+    <h2 class="serif">Host panel</h2>
+    <label for="pw">Host password</label><input id="pw" type="password" required>
+    <button class="btn t big">Open</button>
+  </form>
+  <div id="panel" hidden></div>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)}, el=EV.el, pw='';
+  function act(action,p,msg){
+    return EV.rpc('ev_admin',{p_password:pw,p_action:action,p:p||{}}).then(function(r){
+      EV.toast(r.winner?'🎉 Winner: '+r.winner:(msg||'Saved')); return draw();
+    }).catch(function(e){EV.toast(e.message,true)});
+  }
+  function btn(text,fn,cls){return el('button',{type:'button','class':'btn '+(cls||'line'),text:text,onclick:fn})}
+  function row(){var d=el('div',{'class':'row'});d.append.apply(d,[].filter.call(arguments,Boolean));return d}
+  function card(title){var c=el('div',{'class':'card'},el('h2',{'class':'serif',text:title}));
+    for(var i=1;i<arguments.length;i++) if(arguments[i]) c.append(arguments[i]); return c}
+
+  function draw(){
+    return EV.rpc('ev_state').then(function(s){
+      var P=[];
+      P.push(card('Voting controls',
+        el('p',{'class':'muted',text:s.voters+' of '+s.guests.length+' guests have voted. Results are '+(s.show_results?'VISIBLE':'HIDDEN')+' to the public.'}),
+        row(btn('Open all',function(){act('open_all',{open:true})},'t'),
+            btn('Close all',function(){act('open_all',{open:false})},'t'),
+            btn(s.show_results?'Hide results':'Reveal results',function(){act('show_results',{show:!s.show_results})},'btn')),
+        row(btn('Delete ALL votes (after testing)',function(){if(prompt('Type DELETE to erase every vote')==='DELETE') act('clear_votes',{},'All votes erased')},'red'))));
+
+      s.categories.forEach(function(c){
+        P.push(card(c.title,
+          el('p',{'class':'muted',text:(c.is_open?'Open':'Closed')+' · '+c.total+' votes'+(s.show_results?'':' (reveal results to see and fix names)')}),
+          row(btn(c.is_open?'Close':'Open',function(){act('open_category',{id:c.id,open:!c.is_open})},'t'),
+              btn('Rename',function(){var t=prompt('New title',c.title);if(t&&t.trim())act('rename_category',{id:c.id,title:t})}),
+              btn('Delete',function(){if(confirm('Delete "'+c.title+'" and its votes?'))act('delete_category',{id:c.id})},'red')),
+          c.results.length?row.apply(null,c.results.map(function(r){return btn(r.name+' ('+r.votes+') ✎',function(){
+              var t=prompt('Correct spelling for "'+r.name+'". Leave empty to remove these votes.',r.name);
+              if(t!==null && t!==r.name) act('fix_name',{id:c.id,from:r.name,to:t})})})):null));
+      });
+
+      var nt=el('input',{placeholder:'e.g. Best Dancer',maxlength:80}), cp=el('select',{},el('option',{value:'',text:'One person'}),el('option',{value:'1',text:'A couple (two names)'}));
+      P.push(card('➕ Add a category',el('label',{text:'Title'}),nt,el('label',{text:'Type'}),cp,
+        row(btn('Add category',function(){if(nt.value.trim())act('add_category',{title:nt.value,is_couple:!!cp.value},'Category added')},'btn'))));
+
+      s.games.forEach(function(g){
+        var st=el('select',{},el('option',{value:'next',text:'Coming up'}),el('option',{value:'live',text:'Playing now'}),el('option',{value:'done',text:'Finished'}));
+        st.value=g.status;
+        var sl=el('input',{type:'number',min:1,value:g.slots}), sc=el('textarea',{rows:3,placeholder:'One per line, e.g. Team A: 120'}),
+            wn=el('textarea',{rows:3,placeholder:'One name per line'});
+        sc.value=g.scores; wn.value=g.winners;
+        function save(){return {id:g.id,status:st.value,slots:+sl.value||1,scores:sc.value,winners:wn.value}}
+        P.push(card('🎲 '+g.title,el('label',{text:'Status'}),st,el('label',{text:'Scores'}),sc,el('label',{text:'Winners'}),wn,
+          el('label',{text:'Number of winners'}),sl,
+          row(btn('Save game',function(){act('save_game',save())},'t'),
+              /draw/i.test(g.title)?btn('🎁 Draw a winner',function(){
+                var have=g.winners.split('\n').filter(Boolean).length;
+                if(have<g.slots||confirm('All '+g.slots+' winners are drawn. Draw one more?')) act('draw',{id:g.id})},'btn'):null,
+              btn('Delete',function(){if(confirm('Delete '+g.title+'?'))act('delete_game',{id:g.id})},'red'))));
+      });
+      var gn=el('input',{placeholder:'New game title'});
+      P.push(card('➕ Add a game',gn,row(btn('Add game',function(){if(gn.value.trim())act('add_game',{title:gn.value})},'btn'))));
+
+      var an=el('input',{placeholder:'Guest name'}), at=el('input',{placeholder:'Ticket number, e.g. EV-006'});
+      P.push(card('➕ Add a late guest',an,at,row(btn('Add guest',function(){
+        if(an.value.trim()&&/^EV-\d{3,}$/i.test(at.value.trim())) act('add_guest',{name:an.value,ticket:at.value},'Guest added');
+        else EV.toast('Enter a name and a ticket like EV-006',true)},'btn'))));
+      $('panel').replaceChildren.apply($('panel'),P);
+    });
+  }
+
+  $('login').onsubmit=function(e){
+    e.preventDefault(); pw=$('pw').value;
+    EV.rpc('ev_admin',{p_password:pw,p_action:'check'}).then(function(){$('login').hidden=true;$('panel').hidden=false;return draw()})
+      .catch(function(err){EV.toast(err.message,true)});
+  };
+})();
+</script>
+</body>
+</html>
